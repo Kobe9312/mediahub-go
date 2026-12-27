@@ -37,6 +37,8 @@ var (
 	ErrOfflineRequestNotSent = fmt.Errorf("%w: add request was not sent", ErrOfflineNotSubmitted)
 	// ErrOfflineQuotaExhausted means 115 reported that offline-task quota is unavailable.
 	ErrOfflineQuotaExhausted = errors.New("cloud115: offline task quota exhausted")
+	// ErrOfflineTaskAlreadyExists indicates 115 reported the offline task already exists on the account.
+	ErrOfflineTaskAlreadyExists = errors.New("cloud115: offline task already exists")
 	// ErrInvalidArgument indicates missing or malformed request parameters.
 	ErrInvalidArgument = errors.New("cloud115: invalid argument")
 	// ErrInvalidProxyURL indicates a malformed proxy URL.
@@ -947,7 +949,7 @@ func (c *HTTPClient) CreateOfflineTask(ctx context.Context, req OfflineTaskReque
 		var api *APIError
 		if errors.As(err, &api) {
 			if existingOfflineTask(api.Message) {
-				return nil, err
+				return nil, fmt.Errorf("%w: %w", ErrOfflineTaskAlreadyExists, err)
 			}
 			switch api.StatusCode {
 			case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
@@ -975,7 +977,7 @@ func (c *HTTPClient) CreateOfflineTask(ctx context.Context, req OfflineTaskReque
 	}
 	if existingOfflineTask(msg) {
 		// An existing task might be ours. Keep the caller's reservation.
-		return nil, errors.New("cloud115: offline task already exists")
+		return nil, ErrOfflineTaskAlreadyExists
 	}
 	if offlineQuotaExhausted(msg) {
 		return nil, fmt.Errorf("%w: %w", ErrOfflineNotSubmitted, ErrOfflineQuotaExhausted)
