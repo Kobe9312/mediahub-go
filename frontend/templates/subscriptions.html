@@ -9,7 +9,7 @@
 {% endblock %}
 
 {% block content %}
-<div id="sc-root" class="sc-page w-full ra-page-shell mx-auto py-4 pb-32 px-4 sm:px-6 md:px-8 space-y-4">
+<div id="sc-root" class="sc-page w-full ra-page-shell mx-auto py-4 pb-28 md:pb-8 px-4 sm:px-6 md:px-8 space-y-4">
     <!-- 1. 顶部工作区头部卡 & 5-Tab 紧凑分段导航 -->
     <div class="sc-header-shell">
         <header class="sc-header">
@@ -556,25 +556,122 @@ Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DoVi.HEVC.中字.mkv | 64.2
             <!-- Clickable Per-Site Result Status Filter Pills -->
             <div id="sc-pt-search-status" class="hidden sc-pt-status-bar"></div>
 
-            <!-- Instant Client-Side Filter & Sort Controls -->
-            <div id="sc-pt-result-controls" class="hidden sc-pt-result-controls">
-                <div class="sc-pt-result-filters">
-                    <label class="sc-check-inline">
-                        <input id="sc-pt-res-matched-only" type="checkbox"><span>仅看规则命中</span>
-                    </label>
-                    <label class="sc-check-inline">
-                        <input id="sc-pt-res-free-only" type="checkbox"><span>仅看免费</span>
-                    </label>
-                    <input id="sc-pt-res-filter" type="search" class="sc-input sc-input--sm sc-pt-res-filter-input" placeholder="筛标题 / 字幕组 / 分辨率...">
+            <!-- MoviePilot-Style Multi-Dimensional Filter & Sort Toolbar -->
+            <div id="sc-pt-result-controls" class="hidden sc-mp-filter-shell">
+                <div class="sc-mp-toolbar" role="toolbar" aria-label="PT 搜索结果多维筛选与排序">
+                    <!-- Left: Solid Purple Result Count Pill -->
+                    <span id="sc-pt-mp-count-pill" class="sc-mp-count-pill" aria-live="polite">
+                        <i class="fa-solid fa-magnifying-glass text-[11px]" aria-hidden="true"></i>
+                        <span id="sc-pt-mp-count-text">0 个资源</span>
+                    </span>
+
+                    <!-- Lightweight Sort Dropdown Trigger -->
+                    <button type="button" id="sc-pt-mp-sort-btn" class="sc-mp-sort-btn" data-sc-mp-open="sort" aria-haspopup="listbox" aria-expanded="false">
+                        <i class="fa-solid fa-arrow-down-wide-short text-[11px]" aria-hidden="true"></i>
+                        <span id="sc-pt-mp-sort-label">默认</span>
+                        <i class="fa-solid fa-chevron-down sc-mp-caret" aria-hidden="true"></i>
+                    </button>
+
+                    <!-- Vertical Thin Divider -->
+                    <span class="sc-mp-divider" aria-hidden="true"></span>
+
+                    <!-- 7 Fixed Dimension Multi-Select Pills + 1 Unified Filter Pill -->
+                    <div class="sc-mp-pills-rail" role="group" aria-label="多维筛选胶囊">
+                        <button type="button" class="sc-mp-dim-pill" data-sc-mp-dim="site" aria-expanded="false">
+                            <i class="fa-solid fa-server sc-mp-dim-ico" aria-hidden="true"></i>
+                            <span>站点</span>
+                            <span class="sc-mp-dim-badge hidden" data-sc-mp-badge="site">0</span>
+                        </button>
+                        <button type="button" class="sc-mp-dim-pill" data-sc-mp-dim="season" aria-expanded="false">
+                            <i class="fa-solid fa-tv sc-mp-dim-ico" aria-hidden="true"></i>
+                            <span>季</span>
+                            <span class="sc-mp-dim-badge hidden" data-sc-mp-badge="season">0</span>
+                        </button>
+                        <button type="button" class="sc-mp-dim-pill" data-sc-mp-dim="promotion" aria-expanded="false">
+                            <i class="fa-solid fa-gift sc-mp-dim-ico" aria-hidden="true"></i>
+                            <span>促销状态</span>
+                            <span class="sc-mp-dim-badge hidden" data-sc-mp-badge="promotion">0</span>
+                        </button>
+                        <button type="button" class="sc-mp-dim-pill" data-sc-mp-dim="videoCodec" aria-expanded="false">
+                            <i class="fa-solid fa-video sc-mp-dim-ico" aria-hidden="true"></i>
+                            <span>视频编码</span>
+                            <span class="sc-mp-dim-badge hidden" data-sc-mp-badge="videoCodec">0</span>
+                        </button>
+                        <button type="button" class="sc-mp-dim-pill" data-sc-mp-dim="quality" aria-expanded="false">
+                            <i class="fa-solid fa-award sc-mp-dim-ico" aria-hidden="true"></i>
+                            <span>质量</span>
+                            <span class="sc-mp-dim-badge hidden" data-sc-mp-badge="quality">0</span>
+                        </button>
+                        <button type="button" class="sc-mp-dim-pill" data-sc-mp-dim="resolution" aria-expanded="false">
+                            <i class="fa-solid fa-desktop sc-mp-dim-ico" aria-hidden="true"></i>
+                            <span>分辨率</span>
+                            <span class="sc-mp-dim-badge hidden" data-sc-mp-badge="resolution">0</span>
+                        </button>
+                        <button type="button" class="sc-mp-dim-pill" data-sc-mp-dim="releaseGroup" aria-expanded="false">
+                            <i class="fa-solid fa-users sc-mp-dim-ico" aria-hidden="true"></i>
+                            <span>制作组</span>
+                            <span class="sc-mp-dim-badge hidden" data-sc-mp-badge="releaseGroup">0</span>
+                        </button>
+                        <button type="button" id="sc-pt-mp-all-btn" class="sc-mp-dim-pill sc-mp-dim-pill--all" data-sc-mp-dim="all" aria-expanded="false">
+                            <i class="fa-solid fa-sliders sc-mp-dim-ico" aria-hidden="true"></i>
+                            <span>综合筛选</span>
+                            <span class="sc-mp-dim-badge hidden" data-sc-mp-badge="all">0</span>
+                        </button>
+                    </div>
                 </div>
-                <div class="sc-pt-result-meta">
-                    <select id="sc-pt-res-sort" class="sc-select sc-select--inline-sm" aria-label="搜种结果排序">
-                        <option value="score">综合评分</option>
-                        <option value="seeders">做种最多</option>
-                        <option value="size_desc">体积从大到小</option>
-                        <option value="size_asc">体积从小到大</option>
-                    </select>
-                    <span id="sc-pt-res-count" class="sc-chip sc-chip-neutral">显示 0 / 0 条</span>
+
+                <!-- Active Selected Filter Tags Bar -->
+                <div id="sc-pt-mp-active-bar" class="hidden sc-mp-active-bar">
+                    <div id="sc-pt-mp-active-tags" class="sc-mp-active-tags"></div>
+                    <button type="button" id="sc-pt-mp-clear-all" class="sc-mp-clear-btn">
+                        <i class="fa-solid fa-rotate-left text-[10px]" aria-hidden="true"></i>
+                        <span>清空筛选</span>
+                    </button>
+                </div>
+
+                <!-- Sort Popover Menu (Sibling outside scroll rail, never clipped) -->
+                <div id="sc-pt-mp-sort-menu" class="hidden sc-mp-popover sc-mp-popover--sort" role="listbox" aria-label="排序方式"></div>
+
+                <!-- Single-Dimension Multi-Select Popover -->
+                <div id="sc-pt-mp-dim-popover" class="hidden sc-mp-popover sc-mp-popover--dim" role="dialog" aria-label="维度多选筛选"></div>
+
+                <!-- Unified Multi-Dimensional Filter Panel (综合筛选) -->
+                <div id="sc-pt-mp-all-panel" class="hidden sc-mp-all-panel" role="dialog" aria-label="综合筛选面板">
+                    <div class="sc-mp-all-head">
+                        <div class="sc-mp-all-title">
+                            <i class="fa-solid fa-sliders text-xs" aria-hidden="true"></i>
+                            <span>综合筛选</span>
+                        </div>
+                        <div class="sc-mp-all-head-actions">
+                            <span id="sc-pt-res-count" class="sc-chip sc-chip-neutral">显示 0 / 0 条</span>
+                            <button type="button" id="sc-pt-mp-reset-all" class="sc-mini-btn">重置全部筛选</button>
+                            <button type="button" id="sc-pt-mp-close-all" class="sc-mp-popover-close" aria-label="关闭综合筛选">
+                                <i class="fa-solid fa-xmark text-xs"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="sc-mp-all-quick-row">
+                        <div class="sc-search-wrap sc-mp-all-kw-wrap">
+                            <i class="fa-solid fa-magnifying-glass sc-search-icon" aria-hidden="true"></i>
+                            <input id="sc-pt-res-filter" type="search" class="sc-input sc-input--sm sc-input--search" placeholder="关键词筛选（标题 / 副标题 / 制作组 / 分辨率）...">
+                        </div>
+                        <label class="sc-check-inline">
+                            <input id="sc-pt-res-matched-only" type="checkbox"><span>仅规则命中</span>
+                        </label>
+                        <label class="sc-check-inline">
+                            <input id="sc-pt-res-free-only" type="checkbox"><span>仅看免费</span>
+                        </label>
+                        <select id="sc-pt-res-sort" class="hidden" aria-hidden="true" tabindex="-1">
+                            <option value="default">默认</option>
+                            <option value="seeders">做种数</option>
+                            <option value="size_desc">文件大小</option>
+                            <option value="size_asc">体积从小到大</option>
+                            <option value="pub_date">发布时间</option>
+                            <option value="score">评分</option>
+                            <option value="site">站点</option>
+                        </select>
+                    </div>
+                    <div id="sc-pt-mp-all-dims" class="sc-mp-all-dims-grid"></div>
                 </div>
             </div>
 

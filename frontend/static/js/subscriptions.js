@@ -5,6 +5,36 @@
     const VIEW_MODE_STORAGE_KEY = 'mh_subs_view_mode_v1';
     const SAFE_POSTER_FILE_RE = /^[A-Za-z0-9_-]{4,80}\.(jpg|jpeg|png|webp)$/i;
     const SAFE_POSTER_SIZE_RE = /^[A-Za-z0-9_]{1,24}$/;
+    const PT_MP_DIMENSIONS = [
+        { key: 'site', label: '站点', icon: 'fa-server' },
+        { key: 'season', label: '季', icon: 'fa-tv' },
+        { key: 'promotion', label: '促销状态', icon: 'fa-gift' },
+        { key: 'videoCodec', label: '视频编码', icon: 'fa-video' },
+        { key: 'quality', label: '质量', icon: 'fa-award' },
+        { key: 'resolution', label: '分辨率', icon: 'fa-desktop' },
+        { key: 'releaseGroup', label: '制作组', icon: 'fa-users' },
+    ];
+    const PT_MP_SORT_OPTIONS = [
+        { key: 'default', label: '默认' },
+        { key: 'seeders', label: '做种数' },
+        { key: 'size_desc', label: '文件大小' },
+        { key: 'pub_date', label: '发布时间' },
+        { key: 'score', label: '评分' },
+        { key: 'site', label: '站点' },
+    ];
+    const PT_RELEASE_GROUP_STOPWORDS = new Set([
+        'DL', 'RIP', 'HDR', 'HDR10', 'HDR10P', 'HDR10PLUS', 'SDR', 'DV', 'DOVI',
+        'HEVC', 'AVC', 'H264', 'H265', 'X264', 'X265', 'AV1', 'VP9', 'VC1', 'MPEG2', 'XVID', 'DIVX',
+        '10BIT', '8BIT', '12BIT', 'AAC', 'AC3', 'EAC3', 'DDP', 'DD', 'DTS', 'DTSHD', 'MA',
+        'TRUEHD', 'ATMOS', 'FLAC', 'LPCM', 'PCM', 'OPUS', 'MP3', 'REMUX', 'BLURAY', 'RAY',
+        'HDTV', 'WEBRIP', 'BDRIP', 'DVDRIP', 'HDRIP', '2160P', '1080P', '1080I', '720P', '480P',
+        '576P', '4K', '8K', 'UHD', 'PROPER', 'REPACK', 'INTERNAL', 'COMPLETE', 'DIY', 'ISO',
+        'BDMV', 'MKV', 'MP4', 'AVI', 'TS', 'M2TS', 'ENG', 'CHS', 'CHT', 'JPN', 'KOR', 'SUB',
+        'DUB', 'WEB', 'HD', 'SD', 'HQ', 'FPS', '60FPS', '30FPS', '24FPS', 'DDP5', 'DD5',
+        'DTS5', 'AC35', 'AAC2', 'DD2', 'FREE', '2XFREE', '50', '30', '2X', '1', '2', '3',
+    ]);
+    const PT_BRACKET_IGNORED_RE = /^(?:free|2xfree|50%|30%|2x|2160p|1080p|1080i|720p|480p|4k|uhd|hdr|hdr10\+?|dovi|dv|hevc|avc|h\.?265|h\.?264|x265|x264|av1|vp9|remux|bluray|web-?dl|webrip|hdtv|bdrip|dvdrip|10bit|8bit|aac|ac3|ddp|dts|atmos|flac|mp4|mkv|iso|bdmv|s\d{1,2}(?:e\d{1,3})?|ep?\d{1,3}|19\d\d|20\d\d|中字|中文字幕|简繁|双语|国语|粤语|日语|英语|内封|外挂|合集|全集|完结|连载|原盘|无删减|高码|官种|禁转)$/i;
+    const CN_SEASON_NUMS = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
     const POPULAR_SOURCES_META = [
         { key: 'tmdb_trending_movie', label: 'TMDB 本周热门电影', group: 'TMDB' },
         { key: 'tmdb_trending_tv', label: 'TMDB 本周热门剧集', group: 'TMDB' },
@@ -54,6 +84,20 @@
         ptSearchCandidates: [],
         ptSearchSiteStatuses: [],
         ptSearchFilterSite: 'all',
+        ptMPFilters: {
+            site: new Set(),
+            season: new Set(),
+            promotion: new Set(),
+            videoCodec: new Set(),
+            quality: new Set(),
+            resolution: new Set(),
+            releaseGroup: new Set(),
+        },
+        ptMPMatchedOnly: false,
+        ptMPFreeOnly: false,
+        ptMPKeyword: '',
+        ptMPSort: 'default',
+        ptMPOpenPopover: '',
         ptPushedKeys: new Set(),
         ptHistory: [],
         ptMPMode: 'json',
@@ -431,10 +475,17 @@
 
     function renderContents() {
         const pageInfo = byId('sc-contents-page-info');
-        const totalPages = Math.max(1, Math.ceil(state.total / state.pageSize));
+        const totalPages = Math.max(1, Math.ceil(state.total / Math.max(1, state.pageSize)));
+        if (state.page > totalPages) {
+            state.page = totalPages;
+        }
         if (pageInfo) {
             pageInfo.textContent = '共 ' + state.total + ' 条 · 第 ' + state.page + ' / ' + totalPages + ' 页';
         }
+        const prevBtn = byId('sc-page-prev');
+        const nextBtn = byId('sc-page-next');
+        if (prevBtn) prevBtn.disabled = state.page <= 1;
+        if (nextBtn) nextBtn.disabled = state.page * state.pageSize >= state.total;
         const countPill = byId('sc-contents-count-pill');
         if (countPill) {
             countPill.textContent = '共 ' + state.total + ' 条';
@@ -1513,9 +1564,71 @@
 
             const ptFilterSiteBtn = ev.target.closest ? ev.target.closest('[data-sc-pt-filter-site]') : null;
             if (ptFilterSiteBtn) {
-                state.ptSearchFilterSite = ptFilterSiteBtn.getAttribute('data-sc-pt-filter-site') || 'all';
+                const rawSite = ptFilterSiteBtn.getAttribute('data-sc-pt-filter-site') || 'all';
+                state.ptSearchFilterSite = rawSite;
+                state.ptMPFilters.site.clear();
+                if (rawSite !== 'all') {
+                    const matchedStatus = (state.ptSearchSiteStatuses || []).find(st => String(st.site_id) === String(rawSite));
+                    const matchedCand = (state.ptSearchCandidates || []).find(c => String(c.site_id) === String(rawSite));
+                    const siteLabel = (matchedStatus && matchedStatus.site_name) || (matchedCand && extractPTSite(matchedCand)) || '';
+                    if (siteLabel) state.ptMPFilters.site.add(siteLabel);
+                }
                 renderPTSearchResults(null);
                 return;
+            }
+
+            const mpSortTrigger = ev.target.closest ? ev.target.closest('[data-sc-mp-open="sort"]') : null;
+            if (mpSortTrigger) {
+                togglePTMPPopover('sort', mpSortTrigger);
+                return;
+            }
+
+            const mpSortPick = ev.target.closest ? ev.target.closest('[data-sc-mp-sort]') : null;
+            if (mpSortPick) {
+                setPTMPSort(mpSortPick.getAttribute('data-sc-mp-sort') || 'default');
+                closePTMPPopover();
+                return;
+            }
+
+            const mpDimBtn = ev.target.closest ? ev.target.closest('[data-sc-mp-dim]') : null;
+            if (mpDimBtn) {
+                togglePTMPPopover(mpDimBtn.getAttribute('data-sc-mp-dim') || '', mpDimBtn);
+                return;
+            }
+
+            const mpChipBtn = ev.target.closest ? ev.target.closest('[data-sc-mp-chip-dim]') : null;
+            if (mpChipBtn) {
+                const dim = mpChipBtn.getAttribute('data-sc-mp-chip-dim') || '';
+                const val = mpChipBtn.getAttribute('data-sc-mp-chip-val') || '';
+                togglePTMPFilterValue(dim, val);
+                return;
+            }
+
+            const mpDimClearBtn = ev.target.closest ? ev.target.closest('[data-sc-mp-clear-dim]') : null;
+            if (mpDimClearBtn) {
+                clearPTMPDimension(mpDimClearBtn.getAttribute('data-sc-mp-clear-dim') || '');
+                return;
+            }
+
+            const mpRemoveTagBtn = ev.target.closest ? ev.target.closest('[data-sc-mp-remove-tag]') : null;
+            if (mpRemoveTagBtn) {
+                const kind = mpRemoveTagBtn.getAttribute('data-sc-mp-remove-tag') || '';
+                const val = mpRemoveTagBtn.getAttribute('data-sc-mp-remove-val') || '';
+                removePTMPActiveTag(kind, val);
+                return;
+            }
+
+            const mpClosePopoverBtn = ev.target.closest ? ev.target.closest('[data-sc-mp-close-popover]') : null;
+            if (mpClosePopoverBtn) {
+                closePTMPPopover();
+                return;
+            }
+
+            if (state.ptMPOpenPopover) {
+                const insideControls = ev.target && ev.target.closest ? ev.target.closest('#sc-pt-result-controls') : null;
+                if (!insideControls) {
+                    closePTMPPopover();
+                }
             }
 
             const ptPushBtn = ev.target.closest ? ev.target.closest('[data-sc-pt-push-idx]') : null;
@@ -1645,7 +1758,24 @@
                 syncPTSiteSelectionUI(true);
                 return;
             }
-            if (t.id === 'sc-pt-res-matched-only' || t.id === 'sc-pt-res-free-only' || t.id === 'sc-pt-res-sort') {
+            if (t.hasAttribute && t.hasAttribute('data-sc-mp-opt-dim')) {
+                const dim = t.getAttribute('data-sc-mp-opt-dim') || '';
+                const val = t.getAttribute('data-sc-mp-opt-val') || '';
+                togglePTMPFilterValue(dim, val, Boolean(t.checked));
+                return;
+            }
+            if (t.id === 'sc-pt-res-matched-only') {
+                state.ptMPMatchedOnly = Boolean(t.checked);
+                renderPTSearchResults(null);
+                return;
+            }
+            if (t.id === 'sc-pt-res-free-only') {
+                state.ptMPFreeOnly = Boolean(t.checked);
+                renderPTSearchResults(null);
+                return;
+            }
+            if (t.id === 'sc-pt-res-sort') {
+                state.ptMPSort = String(t.value || 'default');
                 renderPTSearchResults(null);
                 return;
             }
@@ -1730,6 +1860,9 @@
         onClick('sc-btn-pt-sync-snapshot', syncPTSnapshot);
         onClick('sc-btn-pt-search', runPTSearch);
         onClick('sc-btn-pt-refresh-history', loadPTHistory);
+        onClick('sc-pt-mp-clear-all', resetPTMPFilters);
+        onClick('sc-pt-mp-reset-all', resetPTMPFilters);
+        onClick('sc-pt-mp-close-all', closePTMPPopover);
         onClick('sc-btn-rh-refresh', loadRHProviders);
         onClick('sc-btn-rh-save-provider', saveRHProviderFromModal);
         onClick('sc-btn-rh-search', runRHSearch);
@@ -1748,8 +1881,13 @@
             if (!ev) return;
             if (ev.key === 'Escape') {
                 if (ev.defaultPrevented || isConfirmDialogOpen()) return;
-                if (closeTopModal() && typeof ev.preventDefault === 'function') {
-                    ev.preventDefault();
+                if (closeTopModal()) {
+                    if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                    return;
+                }
+                if (state.ptMPOpenPopover) {
+                    closePTMPPopover();
+                    if (typeof ev.preventDefault === 'function') ev.preventDefault();
                 }
                 return;
             }
@@ -1777,6 +1915,7 @@
         const ptResFilter = byId('sc-pt-res-filter');
         if (ptResFilter) {
             ptResFilter.addEventListener('input', () => {
+                state.ptMPKeyword = ptResFilter.value.trim();
                 renderPTSearchResults(null);
             });
         }
@@ -2354,6 +2493,762 @@
         return String(c.site_id || 0) + ':' + String(c.guid || c.torrent_id || c.title || '');
     }
 
+    function padTwoDigits(n) {
+        return String(Math.floor(Number(n) || 0)).padStart(2, '0');
+    }
+
+    function ptCandidateSearchText(c) {
+        if (!c) return '';
+        return [
+            c.title || '',
+            c.subtitle || '',
+            Array.isArray(c.matched_tags) ? c.matched_tags.join(' ') : '',
+        ].filter(Boolean).join(' ');
+    }
+
+    function extractPTSite(c) {
+        if (!c) return '未知站点';
+        const name = String(c.site_name || '').trim();
+        if (name) return name;
+        const domain = String(c.site_domain || '').trim();
+        if (domain) return domain;
+        return '未知站点';
+    }
+
+    function extractPTSeason(c) {
+        if (!c) return '无季标';
+        const text = [c.title || '', c.subtitle || ''].filter(Boolean).join(' ');
+
+        const rangeMatch = text.match(/(?:^|[\s.\[\(_\-【（])S(\d{1,2})\s*[-~～]\s*S?(\d{1,2})(?=$|[\s.\]\)\-_】）])/i)
+            || text.match(/\bSeason\s*(\d{1,2})\s*[-~～]\s*(?:Season\s*)?(\d{1,2})\b/i)
+            || text.match(/第\s*(\d{1,2})\s*[-~～至到]\s*(?:第\s*)?(\d{1,2})\s*季/);
+        if (rangeMatch) {
+            const s1 = Number(rangeMatch[1]);
+            const s2 = Number(rangeMatch[2]);
+            if (s1 > 0 && s2 > s1 && s2 <= 99) {
+                return 'S' + padTwoDigits(s1) + '-S' + padTwoDigits(s2);
+            }
+        }
+
+        const structuredSeason = Number(c.season || 0);
+        if (Number.isFinite(structuredSeason) && structuredSeason > 0 && structuredSeason <= 99) {
+            return 'S' + padTwoDigits(structuredSeason);
+        }
+
+        const singleMatch = text.match(/(?:^|[\s.\[\(_\-【（])S(\d{1,2})(?:E\d{1,3}|[\s.\]\)\-_】）]|$)/i)
+            || text.match(/\bSeason\s*(\d{1,2})\b/i)
+            || text.match(/第\s*(\d{1,2})\s*季/);
+        if (singleMatch) {
+            const s = Number(singleMatch[1]);
+            if (s > 0 && s <= 99) return 'S' + padTwoDigits(s);
+        }
+
+        const cnMatch = text.match(/第([一二三四五六七八九十])季/);
+        if (cnMatch && CN_SEASON_NUMS[cnMatch[1]]) {
+            return 'S' + padTwoDigits(CN_SEASON_NUMS[cnMatch[1]]);
+        }
+
+        if (/\b(?:complete|full)[\s._-]*series\b|全季|全部季|全套合集/i.test(text)) {
+            return '全季';
+        }
+
+        return '无季标';
+    }
+
+    function extractPTPromotion(c) {
+        if (!c) return '普通';
+        if (c.is_2x_free) return '2xFree';
+
+        const disc = String(c.discount || '').trim();
+        if (disc) {
+            const u = disc.toUpperCase();
+            if ((u.indexOf('2X') !== -1 || u.indexOf('双倍') !== -1 || u.indexOf('2倍') !== -1) && (u.indexOf('FREE') !== -1 || u.indexOf('免费') !== -1)) {
+                return '2xFree';
+            }
+            if ((u.indexOf('2X') !== -1 || u.indexOf('双倍') !== -1) && u.indexOf('50') !== -1) {
+                return '2x50%';
+            }
+            if ((u.indexOf('2X') !== -1 || u.indexOf('双倍') !== -1) && u.indexOf('30') !== -1) {
+                return '2x30%';
+            }
+            if (u.indexOf('FREE') !== -1 || u.indexOf('免费') !== -1) {
+                return 'Free';
+            }
+            if (u.indexOf('50') !== -1 || u.indexOf('半价') !== -1) {
+                return '50%';
+            }
+            if (u.indexOf('30') !== -1) {
+                return '30%';
+            }
+            if (/^_?2X(?:UP|_UP)?$|2X上传|双倍上传/.test(u)) {
+                return '2x';
+            }
+            if (u !== 'NORMAL' && u !== '普通' && u !== 'NONE') {
+                return disc;
+            }
+        }
+
+        if (c.is_free) return 'Free';
+
+        const hay = ptCandidateSearchText(c);
+        if (/(?:2x[\s._-]*free|_2x_free|free[\s._-]*2x|2x免费|2倍免费|双倍免费)/i.test(hay)) {
+            return '2xFree';
+        }
+        if (/(?:2x[\s._-]*50%|_2x_percent_50|2x半价|双倍50%)/i.test(hay)) {
+            return '2x50%';
+        }
+        if (/(?:2x[\s._-]*30%|_2x_percent_30)/i.test(hay)) {
+            return '2x30%';
+        }
+        const cleanedFreeHay = hay.replace(/\b(?:ad|drm|region|royalty|hands|tax|risk|error|bug)[\s._-]*free\b/gi, '');
+        if (/(?:\[free\]|\(free\)|【免费】|\[免费\]|\bfree\b|免费下载|免费种)/i.test(cleanedFreeHay)) {
+            return 'Free';
+        }
+        if (/(?:\[50%\]|\(50%\)|\b50%\s*(?:off|down|免费)?\b|半价)/i.test(hay)) {
+            return '50%';
+        }
+        if (/(?:\[30%\]|\(30%\)|\b30%\s*(?:off|down)?\b)/i.test(hay)) {
+            return '30%';
+        }
+        if (/(?:\[2x\]|\(2x\)|\b2xup\b|2x上传|双倍上传)/i.test(hay)) {
+            return '2x';
+        }
+        return '普通';
+    }
+
+    function extractPTVideoCodec(c) {
+        if (!c) return '未标明';
+        const explicit = String(c.video_codec || c.codec || '').trim();
+        const hay = [explicit, ptCandidateSearchText(c)].filter(Boolean).join(' ');
+        if (/(?:^|[\s.\[\(_\-/])(?:HEVC|H\.?265|x265)(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'H.265 / HEVC';
+        }
+        if (/(?:^|[\s.\[\(_\-/])(?:AVC|H\.?264|x264)(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'H.264 / AVC';
+        }
+        if (/(?:^|[\s.\[\(_\-/])AV1(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'AV1';
+        }
+        if (/(?:^|[\s.\[\(_\-/])VP9(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'VP9';
+        }
+        if (/(?:^|[\s.\[\(_\-/])VC-?1(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'VC-1';
+        }
+        if (/(?:^|[\s.\[\(_\-/])MPEG-?2(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'MPEG2';
+        }
+        if (/(?:^|[\s.\[\(_\-/])XviD(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'XviD';
+        }
+        if (/(?:^|[\s.\[\(_\-/])DivX(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'DivX';
+        }
+        return '未标明';
+    }
+
+    function extractPTQuality(c) {
+        if (!c) return '其他';
+        const explicit = String(c.quality || c.source || '').trim();
+        const hay = [explicit, ptCandidateSearchText(c)].filter(Boolean).join(' ');
+        if (/(?:^|[\s.\[\(_\-/])(?:BD-?)?REMUX(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'Remux';
+        }
+        if (/\.iso(?=$|[\s.\]\)\-_])|(?:^|[\s.\[\(_\-/])(?:BDMV|UHD[\s._-]*BD|Blu-?Ray[\s._-]*DIY|DIY[\s._-]*BDMV|FULL[\s._-]*DISC|DVDISO)(?=$|[\s.\]\)\-_/])|原盘/i.test(hay)) {
+            return '原盘/ISO';
+        }
+        if (/(?:^|[\s.\[\(_\-/])BD-?Rip(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'BDRip';
+        }
+        if (/(?:^|[\s.\[\(_\-/])(?:UHD[\s._-]*)?Blu-?Ray(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'BluRay';
+        }
+        if (/(?:^|[\s.\[\(_\-/])WEB-?DL(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'WEB-DL';
+        }
+        if (/(?:^|[\s.\[\(_\-/])WEB-?Rip(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'WEBRip';
+        }
+        if (/(?:^|[\s.\[\(_\-/])HDTV(?:Rip)?(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'HDTV';
+        }
+        if (/(?:^|[\s.\[\(_\-/])DVD-?Rip(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'DVDRip';
+        }
+        if (/(?:^|[\s.\[\(_\-/])HD-?Rip(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'HDRip';
+        }
+        if (/(?:^|[\s.\[\(_\-/])WEB(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return 'WEB-DL';
+        }
+        return '其他';
+    }
+
+    function extractPTResolution(c) {
+        if (!c) return '未标明';
+        const explicit = String(c.resolution || '').trim();
+        const hay = [explicit, ptCandidateSearchText(c)].filter(Boolean).join(' ');
+        if (/(?:^|[\s.\[\(_\-/])(?:4320p|8K)(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return '4320p / 8K';
+        }
+        if (/(?:^|[\s.\[\(_\-/])(?:2160p|4K|UHD)(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return '2160p / 4K';
+        }
+        if (/(?:^|[\s.\[\(_\-/])1080p(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return '1080p';
+        }
+        if (/(?:^|[\s.\[\(_\-/])1080i(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return '1080i';
+        }
+        if (/(?:^|[\s.\[\(_\-/])720p(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return '720p';
+        }
+        if (/(?:^|[\s.\[\(_\-/])(?:480[pi]|576[pi]|SD)(?=$|[\s.\]\)\-_/])/i.test(hay)) {
+            return '480p / SD';
+        }
+        return '未标明';
+    }
+
+    function isValidReleaseGroupToken(raw) {
+        const token = String(raw == null ? '' : raw).trim().replace(/^[\s._-]+|[\s._-]+$/g, '');
+        if (!token || token.length < 2 || token.length > 32) return false;
+        if (/^\d+(?:\.\d+)?$/.test(token)) return false;
+        if (/^S\d{1,2}(?:E\d{1,3})?$/i.test(token) || /^E\d{1,3}$/i.test(token)) return false;
+        const compact = token.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        if (!compact || PT_RELEASE_GROUP_STOPWORDS.has(compact)) return false;
+        if (PT_BRACKET_IGNORED_RE.test(token)) return false;
+        return true;
+    }
+
+    function extractPTReleaseGroup(c) {
+        if (!c) return '未知';
+        const structured = [c.release_group, c.group, c.subgroup];
+        for (let i = 0; i < structured.length; i++) {
+            const val = String(structured[i] || '').trim();
+            if (val && isValidReleaseGroupToken(val)) return val;
+        }
+
+        let title = String(c.title || '').trim();
+        if (!title) return '未知';
+        title = title.replace(/\.(?:mkv|mp4|iso|ts|avi|m2ts|strm|nfo|torrent)$/i, '').trim();
+
+        // Pattern 1: -Group@Site or -Group at end
+        const dashAtMatch = title.match(/-([A-Za-z0-9][A-Za-z0-9._]{1,20}@[A-Za-z0-9][A-Za-z0-9._]{1,20})$/);
+        if (dashAtMatch && isValidReleaseGroupToken(dashAtMatch[1])) {
+            return dashAtMatch[1];
+        }
+
+        // Pattern 2: @Group at end
+        const atMatch = title.match(/@([A-Za-z0-9][A-Za-z0-9._-]{1,26})$/);
+        if (atMatch && isValidReleaseGroupToken(atMatch[1])) {
+            return atMatch[1];
+        }
+
+        // Pattern 3: -Group at end (safe against WEB-DL, DTS-HD, VC-1, etc.)
+        const dashMatch = title.match(/-([A-Za-z0-9][A-Za-z0-9._]{1,26})$/);
+        if (dashMatch && isValidReleaseGroupToken(dashMatch[1])) {
+            return dashMatch[1];
+        }
+
+        // Pattern 4: trailing [Group] or leading [Group]
+        const trailBracket = title.match(/\[([^\[\]]{2,28})\]$/);
+        if (trailBracket && isValidReleaseGroupToken(trailBracket[1])) {
+            return trailBracket[1].trim();
+        }
+        const leadBracket = title.match(/^\[([^\[\]]{2,28})\]/);
+        if (leadBracket && isValidReleaseGroupToken(leadBracket[1])) {
+            return leadBracket[1].trim();
+        }
+
+        return '未知';
+    }
+
+    function extractPTCandidateMeta(c) {
+        return {
+            site: extractPTSite(c),
+            season: extractPTSeason(c),
+            promotion: extractPTPromotion(c),
+            videoCodec: extractPTVideoCodec(c),
+            quality: extractPTQuality(c),
+            resolution: extractPTResolution(c),
+            releaseGroup: extractPTReleaseGroup(c),
+        };
+    }
+
+    function parsePTPubDateTimestamp(raw) {
+        const s = String(raw == null ? '' : raw).trim();
+        if (!s) return 0;
+        let ts = Date.parse(s);
+        if (Number.isFinite(ts)) return ts;
+        if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s)) {
+            ts = Date.parse(s.replace(/\s+/, 'T'));
+            if (Number.isFinite(ts)) return ts;
+        }
+        const numeric = Number(s);
+        if (Number.isFinite(numeric) && numeric > 0) {
+            return numeric < 1e12 ? numeric * 1000 : numeric;
+        }
+        return 0;
+    }
+
+    function sortPTDimensionOptions(dim, entries) {
+        const orderMaps = {
+            promotion: ['2xFree', 'Free', '2x50%', '50%', '2x30%', '30%', '2x', '普通'],
+            videoCodec: ['H.265 / HEVC', 'H.264 / AVC', 'AV1', 'VP9', 'VC-1', 'MPEG2', 'XviD', 'DivX', '未标明'],
+            quality: ['Remux', '原盘/ISO', 'BluRay', 'WEB-DL', 'WEBRip', 'BDRip', 'HDTV', 'DVDRip', 'HDRip', '其他'],
+            resolution: ['4320p / 8K', '2160p / 4K', '1080p', '1080i', '720p', '480p / SD', '未标明'],
+        };
+        const tailValues = new Set(['无季标', '普通', '未标明', '其他', '未知', '未知站点']);
+        return entries.slice().sort((a, b) => {
+            const aTail = tailValues.has(a.value) ? 1 : 0;
+            const bTail = tailValues.has(b.value) ? 1 : 0;
+            if (aTail !== bTail) return aTail - bTail;
+            if (orderMaps[dim]) {
+                const ia = orderMaps[dim].indexOf(a.value);
+                const ib = orderMaps[dim].indexOf(b.value);
+                if (ia !== -1 || ib !== -1) {
+                    if (ia === -1) return 1;
+                    if (ib === -1) return -1;
+                    return ia - ib;
+                }
+            }
+            if (dim === 'season') {
+                if (a.value === '全季') return -1;
+                if (b.value === '全季') return 1;
+                return a.value.localeCompare(b.value, 'zh-CN');
+            }
+            return (b.count - a.count) || a.value.localeCompare(b.value, 'zh-CN');
+        });
+    }
+
+    function candidateMatchesPTFilters(entry, skipDim) {
+        const c = entry.c;
+        const meta = entry.meta;
+        for (let i = 0; i < PT_MP_DIMENSIONS.length; i++) {
+            const dimKey = PT_MP_DIMENSIONS[i].key;
+            if (dimKey === skipDim) continue;
+            const selectedSet = state.ptMPFilters[dimKey];
+            if (selectedSet && selectedSet.size > 0 && !selectedSet.has(meta[dimKey])) {
+                return false;
+            }
+        }
+        if (state.ptMPMatchedOnly && !c.rule_matched) {
+            return false;
+        }
+        if (state.ptMPFreeOnly && !(c.is_free || c.is_2x_free || meta.promotion === 'Free' || meta.promotion === '2xFree')) {
+            return false;
+        }
+        const kw = String(state.ptMPKeyword || '').trim().toLowerCase();
+        if (kw) {
+            const hay = [
+                c.title || '',
+                c.subtitle || '',
+                c.site_name || '',
+                meta.season,
+                meta.promotion,
+                meta.videoCodec,
+                meta.quality,
+                meta.resolution,
+                meta.releaseGroup,
+                Array.isArray(c.matched_tags) ? c.matched_tags.join(' ') : '',
+            ].join(' ').toLowerCase();
+            if (hay.indexOf(kw) === -1) return false;
+        }
+        return true;
+    }
+
+    function aggregatePTFilterOptions(annotatedEntries) {
+        const optionsByDim = {};
+        PT_MP_DIMENSIONS.forEach(dim => {
+            const allValues = new Map();
+            annotatedEntries.forEach(entry => {
+                const v = entry.meta[dim.key];
+                if (!allValues.has(v)) allValues.set(v, 0);
+            });
+            annotatedEntries.forEach(entry => {
+                if (candidateMatchesPTFilters(entry, dim.key)) {
+                    const v = entry.meta[dim.key];
+                    allValues.set(v, (allValues.get(v) || 0) + 1);
+                }
+            });
+            const list = [];
+            allValues.forEach((count, value) => {
+                list.push({ value, count });
+            });
+            optionsByDim[dim.key] = sortPTDimensionOptions(dim.key, list);
+        });
+        return optionsByDim;
+    }
+
+    function countActivePTMPFilters() {
+        let count = 0;
+        PT_MP_DIMENSIONS.forEach(d => {
+            if (state.ptMPFilters[d.key]) count += state.ptMPFilters[d.key].size;
+        });
+        if (state.ptMPMatchedOnly) count++;
+        if (state.ptMPFreeOnly) count++;
+        if (String(state.ptMPKeyword || '').trim()) count++;
+        return count;
+    }
+
+    function syncPTSiteStatusSelectionFromMP() {
+        const siteSet = state.ptMPFilters.site;
+        if (!siteSet || siteSet.size !== 1) {
+            state.ptSearchFilterSite = 'all';
+            return;
+        }
+        const onlyName = Array.from(siteSet)[0];
+        const foundStatus = (state.ptSearchSiteStatuses || []).find(st => st.site_name === onlyName);
+        if (foundStatus) {
+            state.ptSearchFilterSite = String(foundStatus.site_id);
+            return;
+        }
+        const foundCand = (state.ptSearchCandidates || []).find(c => extractPTSite(c) === onlyName);
+        state.ptSearchFilterSite = foundCand ? String(foundCand.site_id) : 'all';
+    }
+
+    function togglePTMPFilterValue(dim, value, explicitChecked) {
+        const set = state.ptMPFilters[dim];
+        if (!set || !value) return;
+        const shouldAdd = explicitChecked === undefined ? !set.has(value) : Boolean(explicitChecked);
+        if (shouldAdd) set.add(value);
+        else set.delete(value);
+        if (dim === 'site') {
+            syncPTSiteStatusSelectionFromMP();
+        }
+        renderPTSearchResults(null);
+    }
+
+    function clearPTMPDimension(dim) {
+        const set = state.ptMPFilters[dim];
+        if (!set) return;
+        set.clear();
+        if (dim === 'site') state.ptSearchFilterSite = 'all';
+        renderPTSearchResults(null);
+    }
+
+    function setPTMPMatchedOnly(val) {
+        const next = Boolean(val);
+        state.ptMPMatchedOnly = next;
+        const el = byId('sc-pt-res-matched-only');
+        if (el) el.checked = next;
+        renderPTSearchResults(null);
+    }
+
+    function setPTMPFreeOnly(val) {
+        const next = Boolean(val);
+        state.ptMPFreeOnly = next;
+        const el = byId('sc-pt-res-free-only');
+        if (el) el.checked = next;
+        renderPTSearchResults(null);
+    }
+
+    function setPTMPKeyword(val) {
+        const next = String(val == null ? '' : val).trim();
+        state.ptMPKeyword = next;
+        const el = byId('sc-pt-res-filter');
+        if (el) el.value = next;
+        renderPTSearchResults(null);
+    }
+
+    function setPTMPSort(sortKey) {
+        const next = String(sortKey || 'default');
+        state.ptMPSort = next;
+        const sel = byId('sc-pt-res-sort');
+        if (sel) sel.value = next;
+        renderPTSearchResults(null);
+    }
+
+    function removePTMPActiveTag(kind, val) {
+        if (kind === 'matchedOnly') {
+            setPTMPMatchedOnly(false);
+            return;
+        }
+        if (kind === 'freeOnly') {
+            setPTMPFreeOnly(false);
+            return;
+        }
+        if (kind === 'keyword') {
+            setPTMPKeyword('');
+            return;
+        }
+        if (state.ptMPFilters[kind]) {
+            state.ptMPFilters[kind].delete(val);
+            if (kind === 'site') syncPTSiteStatusSelectionFromMP();
+            renderPTSearchResults(null);
+        }
+    }
+
+    function resetPTMPFilters(options) {
+        const opts = options || {};
+        PT_MP_DIMENSIONS.forEach(d => {
+            if (state.ptMPFilters[d.key]) state.ptMPFilters[d.key].clear();
+        });
+        state.ptSearchFilterSite = 'all';
+        state.ptMPMatchedOnly = false;
+        state.ptMPFreeOnly = false;
+        state.ptMPKeyword = '';
+        const matchedEl = byId('sc-pt-res-matched-only');
+        if (matchedEl) matchedEl.checked = false;
+        const freeEl = byId('sc-pt-res-free-only');
+        if (freeEl) freeEl.checked = false;
+        const kwEl = byId('sc-pt-res-filter');
+        if (kwEl) kwEl.value = '';
+        if (opts.resetSort) {
+            state.ptMPSort = 'default';
+            const sortEl = byId('sc-pt-res-sort');
+            if (sortEl) sortEl.value = 'default';
+        }
+        if (opts.render !== false) {
+            renderPTSearchResults(null);
+        }
+    }
+
+    function positionPTMPPopover(popoverEl, triggerEl) {
+        if (!popoverEl || !popoverEl.style) return;
+        if (!triggerEl || typeof triggerEl.getBoundingClientRect !== 'function') {
+            popoverEl.style.left = '0px';
+            return;
+        }
+        const shell = byId('sc-pt-result-controls');
+        if (!shell || typeof shell.getBoundingClientRect !== 'function') {
+            popoverEl.style.left = '0px';
+            return;
+        }
+        try {
+            const shellRect = shell.getBoundingClientRect();
+            const trigRect = triggerEl.getBoundingClientRect();
+            const popWidth = popoverEl.offsetWidth || 264;
+            const maxLeft = Math.max(0, (shellRect.width || 320) - popWidth);
+            const desired = Math.max(0, Math.min(maxLeft, trigRect.left - shellRect.left));
+            popoverEl.style.left = Math.round(desired) + 'px';
+        } catch (_) {
+            popoverEl.style.left = '0px';
+        }
+    }
+
+    function closePTMPPopover() {
+        state.ptMPOpenPopover = '';
+        const sortMenu = byId('sc-pt-mp-sort-menu');
+        const dimPopover = byId('sc-pt-mp-dim-popover');
+        const allPanel = byId('sc-pt-mp-all-panel');
+        if (sortMenu) sortMenu.classList.add('hidden');
+        if (dimPopover) dimPopover.classList.add('hidden');
+        if (allPanel) allPanel.classList.add('hidden');
+        syncPTMPToolbarOpenState();
+    }
+
+    function togglePTMPPopover(target, triggerEl) {
+        if (!target || state.ptMPOpenPopover === target) {
+            closePTMPPopover();
+            return;
+        }
+        state.ptMPOpenPopover = target;
+        renderPTSearchResults(null);
+        if (target === 'sort') {
+            positionPTMPPopover(byId('sc-pt-mp-sort-menu'), triggerEl || byId('sc-pt-mp-sort-btn'));
+        } else if (target !== 'all') {
+            positionPTMPPopover(byId('sc-pt-mp-dim-popover'), triggerEl);
+        }
+    }
+
+    function syncPTMPToolbarOpenState() {
+        const sortBtn = byId('sc-pt-mp-sort-btn');
+        if (sortBtn) {
+            const sortOpen = state.ptMPOpenPopover === 'sort';
+            sortBtn.classList.toggle('is-open', sortOpen);
+            sortBtn.setAttribute('aria-expanded', sortOpen ? 'true' : 'false');
+        }
+        if (global.document && typeof global.document.querySelectorAll === 'function') {
+            global.document.querySelectorAll('[data-sc-mp-dim]').forEach(btn => {
+                const dim = btn.getAttribute('data-sc-mp-dim');
+                const open = state.ptMPOpenPopover === dim;
+                btn.classList.toggle('is-open', open);
+                btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            });
+        }
+    }
+
+    function getPTMPSortLabel(sortKey) {
+        const found = PT_MP_SORT_OPTIONS.find(o => o.key === sortKey);
+        if (found) return found.label;
+        if (sortKey === 'size_asc') return '文件大小 ↑';
+        return '默认';
+    }
+
+    function renderPTMPControlsUI(annotatedEntries, filteredEntries, optionsByDim, sortBy) {
+        const total = annotatedEntries.length;
+        const matched = filteredEntries.length;
+        const activeFilterCount = countActivePTMPFilters();
+
+        // 1. Left purple resource count pill
+        const countTextEl = byId('sc-pt-mp-count-text');
+        if (countTextEl) {
+            countTextEl.textContent = activeFilterCount > 0
+                ? (matched + ' / ' + total + ' 个资源')
+                : (matched + ' 个资源');
+        }
+
+        // 2. Sort button label & active state
+        const sortLabelEl = byId('sc-pt-mp-sort-label');
+        if (sortLabelEl) {
+            sortLabelEl.textContent = getPTMPSortLabel(sortBy);
+        }
+        const sortBtn = byId('sc-pt-mp-sort-btn');
+        if (sortBtn) {
+            sortBtn.classList.toggle('is-selected', sortBy !== 'default');
+        }
+
+        // 3. 7 Dimension pills + 综合筛选 pill badges & active highlight
+        if (global.document && typeof global.document.querySelectorAll === 'function') {
+            global.document.querySelectorAll('[data-sc-mp-dim]').forEach(btn => {
+                const dim = btn.getAttribute('data-sc-mp-dim');
+                const count = dim === 'all'
+                    ? activeFilterCount
+                    : ((state.ptMPFilters[dim] && state.ptMPFilters[dim].size) || 0);
+                btn.classList.toggle('is-selected', count > 0);
+            });
+            global.document.querySelectorAll('[data-sc-mp-badge]').forEach(badge => {
+                const dim = badge.getAttribute('data-sc-mp-badge');
+                const count = dim === 'all'
+                    ? activeFilterCount
+                    : ((state.ptMPFilters[dim] && state.ptMPFilters[dim].size) || 0);
+                badge.textContent = String(count);
+                badge.classList.toggle('hidden', count <= 0);
+            });
+        }
+
+        // 4. Active tags bar
+        const activeBar = byId('sc-pt-mp-active-bar');
+        const activeTagsBox = byId('sc-pt-mp-active-tags');
+        if (activeBar && activeTagsBox) {
+            const tagsHTML = [];
+            PT_MP_DIMENSIONS.forEach(d => {
+                const selected = state.ptMPFilters[d.key];
+                if (!selected || selected.size === 0) return;
+                selected.forEach(val => {
+                    tagsHTML.push(
+                        '<span class="sc-mp-tag">'
+                        + '<span class="sc-mp-tag-dim">' + escapeHTML(d.label) + ':</span>'
+                        + '<span class="sc-mp-tag-val" title="' + escapeHTML(val) + '">' + escapeHTML(val) + '</span>'
+                        + '<button type="button" class="sc-mp-tag-remove" data-sc-mp-remove-tag="' + escapeHTML(d.key) + '" data-sc-mp-remove-val="' + escapeHTML(val) + '" aria-label="移除 ' + escapeHTML(d.label + ' ' + val) + '"><i class="fa-solid fa-xmark"></i></button>'
+                        + '</span>'
+                    );
+                });
+            });
+            if (state.ptMPMatchedOnly) {
+                tagsHTML.push(
+                    '<span class="sc-mp-tag">'
+                    + '<span class="sc-mp-tag-dim">规则:</span>'
+                    + '<span class="sc-mp-tag-val">仅规则命中</span>'
+                    + '<button type="button" class="sc-mp-tag-remove" data-sc-mp-remove-tag="matchedOnly" aria-label="移除仅规则命中"><i class="fa-solid fa-xmark"></i></button>'
+                    + '</span>'
+                );
+            }
+            if (state.ptMPFreeOnly) {
+                tagsHTML.push(
+                    '<span class="sc-mp-tag">'
+                    + '<span class="sc-mp-tag-dim">免费:</span>'
+                    + '<span class="sc-mp-tag-val">仅看免费</span>'
+                    + '<button type="button" class="sc-mp-tag-remove" data-sc-mp-remove-tag="freeOnly" aria-label="移除仅看免费"><i class="fa-solid fa-xmark"></i></button>'
+                    + '</span>'
+                );
+            }
+            if (String(state.ptMPKeyword || '').trim()) {
+                tagsHTML.push(
+                    '<span class="sc-mp-tag">'
+                    + '<span class="sc-mp-tag-dim">关键词:</span>'
+                    + '<span class="sc-mp-tag-val" title="' + escapeHTML(state.ptMPKeyword) + '">' + escapeHTML(state.ptMPKeyword) + '</span>'
+                    + '<button type="button" class="sc-mp-tag-remove" data-sc-mp-remove-tag="keyword" aria-label="移除关键词筛选"><i class="fa-solid fa-xmark"></i></button>'
+                    + '</span>'
+                );
+            }
+            activeBar.classList.toggle('hidden', tagsHTML.length === 0);
+            activeTagsBox.innerHTML = tagsHTML.join('');
+        }
+
+        // 5. Sort dropdown menu
+        const sortMenu = byId('sc-pt-mp-sort-menu');
+        if (sortMenu) {
+            const isSortOpen = state.ptMPOpenPopover === 'sort';
+            sortMenu.classList.toggle('hidden', !isSortOpen);
+            if (isSortOpen) {
+                sortMenu.innerHTML = PT_MP_SORT_OPTIONS.map(opt => {
+                    const active = sortBy === opt.key;
+                    return '<button type="button" class="sc-mp-sort-item' + (active ? ' is-active' : '') + '" data-sc-mp-sort="' + escapeHTML(opt.key) + '" role="option" aria-selected="' + (active ? 'true' : 'false') + '">'
+                        + '<span>' + escapeHTML(opt.label) + '</span>'
+                        + (active ? '<i class="fa-solid fa-check sc-mp-sort-check" aria-hidden="true"></i>' : '')
+                        + '</button>';
+                }).join('');
+            }
+        }
+
+        // 6. Single-dimension multi-select popover
+        const dimPopover = byId('sc-pt-mp-dim-popover');
+        if (dimPopover) {
+            const openDimMeta = PT_MP_DIMENSIONS.find(d => d.key === state.ptMPOpenPopover);
+            dimPopover.classList.toggle('hidden', !openDimMeta);
+            if (openDimMeta) {
+                const opts = optionsByDim[openDimMeta.key] || [];
+                const selectedSet = state.ptMPFilters[openDimMeta.key] || new Set();
+                const listHTML = opts.length === 0
+                    ? '<div class="sc-mp-opt-empty">当前结果集无可选项</div>'
+                    : opts.map(o => {
+                        const checked = selectedSet.has(o.value);
+                        return '<label class="sc-mp-opt-row' + (checked ? ' is-selected' : '') + '">'
+                            + '<span class="sc-mp-opt-label">'
+                            + '<input type="checkbox" data-sc-mp-opt-dim="' + escapeHTML(openDimMeta.key) + '" data-sc-mp-opt-val="' + escapeHTML(o.value) + '" ' + (checked ? 'checked' : '') + '>'
+                            + '<span title="' + escapeHTML(o.value) + '">' + escapeHTML(o.value) + '</span>'
+                            + '</span>'
+                            + '<span class="sc-mp-opt-count">' + escapeHTML(o.count) + '</span>'
+                            + '</label>';
+                    }).join('');
+                dimPopover.innerHTML = '<div class="sc-mp-popover-head">'
+                    + '<span class="sc-mp-popover-title"><i class="fa-solid ' + escapeHTML(openDimMeta.icon) + ' text-[11px]" aria-hidden="true"></i><span>' + escapeHTML(openDimMeta.label) + '</span>'
+                    + (selectedSet.size > 0 ? '<span class="sc-chip sc-chip-primary">已选 ' + selectedSet.size + '</span>' : '')
+                    + '</span>'
+                    + '<div class="sc-mp-popover-actions">'
+                    + (selectedSet.size > 0 ? '<button type="button" class="sc-mini-btn" data-sc-mp-clear-dim="' + escapeHTML(openDimMeta.key) + '">清空</button>' : '')
+                    + '<button type="button" class="sc-mp-popover-close" data-sc-mp-close-popover="true" aria-label="关闭"><i class="fa-solid fa-xmark text-xs"></i></button>'
+                    + '</div>'
+                    + '</div>'
+                    + '<div class="sc-mp-popover-list">' + listHTML + '</div>';
+            }
+        }
+
+        // 7. Unified 综合筛选 panel (100% two-way synced with top 7 pills)
+        const allPanel = byId('sc-pt-mp-all-panel');
+        const allDimsBox = byId('sc-pt-mp-all-dims');
+        if (allPanel) {
+            const isAllOpen = state.ptMPOpenPopover === 'all';
+            allPanel.classList.toggle('hidden', !isAllOpen);
+        }
+        if (allDimsBox) {
+            allDimsBox.innerHTML = PT_MP_DIMENSIONS.map(d => {
+                const opts = optionsByDim[d.key] || [];
+                const selectedSet = state.ptMPFilters[d.key] || new Set();
+                const chipsHTML = opts.length === 0
+                    ? '<span class="text-[11px] sc-muted">暂无选项</span>'
+                    : opts.map(o => {
+                        const isSel = selectedSet.has(o.value);
+                        return '<button type="button" class="sc-mp-all-chip' + (isSel ? ' is-selected' : '') + '" data-sc-mp-chip-dim="' + escapeHTML(d.key) + '" data-sc-mp-chip-val="' + escapeHTML(o.value) + '" aria-pressed="' + (isSel ? 'true' : 'false') + '">'
+                            + '<span>' + escapeHTML(o.value) + '</span>'
+                            + '<span class="sc-mp-all-chip-count">' + escapeHTML(o.count) + '</span>'
+                            + '</button>';
+                    }).join('');
+                return '<div class="sc-mp-all-dim-group">'
+                    + '<div class="sc-mp-all-dim-head">'
+                    + '<span><i class="fa-solid ' + escapeHTML(d.icon) + ' mr-1.5" aria-hidden="true"></i>' + escapeHTML(d.label) + '</span>'
+                    + (selectedSet.size > 0 ? '<button type="button" class="sc-mini-btn" data-sc-mp-clear-dim="' + escapeHTML(d.key) + '">清除 (' + selectedSet.size + ')</button>' : '')
+                    + '</div>'
+                    + '<div class="sc-mp-all-dim-chips">' + chipsHTML + '</div>'
+                    + '</div>';
+            }).join('');
+        }
+
+        syncPTMPToolbarOpenState();
+    }
+
     async function runPTSearch() {
         const subID = Number((byId('sc-pt-search-sub') && byId('sc-pt-search-sub').value) || 0);
         const keyword = (byId('sc-pt-search-keyword') && byId('sc-pt-search-keyword').value.trim()) || '';
@@ -2389,7 +3284,8 @@
             const d = res.data || {};
             state.ptSearchCandidates = Array.isArray(d.candidates) ? d.candidates : [];
             state.ptSearchSiteStatuses = Array.isArray(d.site_statuses) ? d.site_statuses : [];
-            state.ptSearchFilterSite = 'all';
+            closePTMPPopover();
+            resetPTMPFilters({ render: false, resetSort: false });
             renderPTSearchResults(d);
         } catch (err) {
             if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="text-center py-6 sc-danger-text font-bold">' + escapeHTML(err.message) + '</td></tr>';
@@ -2426,31 +3322,29 @@
             controls.classList.toggle('hidden', state.ptSearchCandidates.length === 0);
         }
 
-        const matchedOnly = Boolean(byId('sc-pt-res-matched-only') && byId('sc-pt-res-matched-only').checked);
-        const freeOnly = Boolean(byId('sc-pt-res-free-only') && byId('sc-pt-res-free-only').checked);
-        const filterQuery = (byId('sc-pt-res-filter') && byId('sc-pt-res-filter').value.trim().toLowerCase()) || '';
-        const sortBy = (byId('sc-pt-res-sort') && byId('sc-pt-res-sort').value) || 'score';
+        // Sync inputs (keeps legacy DOM property mutations and state helpers 100% consistent)
+        const matchedOnlyEl = byId('sc-pt-res-matched-only');
+        if (matchedOnlyEl) state.ptMPMatchedOnly = Boolean(matchedOnlyEl.checked);
+        const freeOnlyEl = byId('sc-pt-res-free-only');
+        if (freeOnlyEl) state.ptMPFreeOnly = Boolean(freeOnlyEl.checked);
+        const filterEl = byId('sc-pt-res-filter');
+        if (filterEl) state.ptMPKeyword = filterEl.value.trim();
+        const sortEl = byId('sc-pt-res-sort');
+        if (sortEl && sortEl.value) {
+            state.ptMPSort = sortEl.value;
+        }
+        const sortBy = state.ptMPSort || 'default';
 
-        let entries = state.ptSearchCandidates.map((c, origIdx) => ({ c, origIdx }));
-        if (state.ptSearchFilterSite && state.ptSearchFilterSite !== 'all') {
+        const annotated = state.ptSearchCandidates.map((c, origIdx) => ({
+            c,
+            origIdx,
+            meta: extractPTCandidateMeta(c),
+        }));
+        const optionsByDim = aggregatePTFilterOptions(annotated);
+
+        let entries = annotated.filter(e => candidateMatchesPTFilters(e, ''));
+        if (state.ptSearchFilterSite && state.ptSearchFilterSite !== 'all' && state.ptMPFilters.site.size === 0) {
             entries = entries.filter(e => String(e.c.site_id) === String(state.ptSearchFilterSite));
-        }
-        if (matchedOnly) {
-            entries = entries.filter(e => Boolean(e.c.rule_matched));
-        }
-        if (freeOnly) {
-            entries = entries.filter(e => Boolean(e.c.is_free || e.c.is_2x_free));
-        }
-        if (filterQuery) {
-            entries = entries.filter(e => {
-                const hay = [
-                    e.c.title || '',
-                    e.c.subtitle || '',
-                    e.c.site_name || '',
-                    Array.isArray(e.c.matched_tags) ? e.c.matched_tags.join(' ') : '',
-                ].join(' ').toLowerCase();
-                return hay.indexOf(filterQuery) !== -1;
-            });
         }
 
         entries.sort((a, b) => {
@@ -2463,8 +3357,25 @@
             if (sortBy === 'size_asc') {
                 return (Number(a.c.size_bytes || 0) - Number(b.c.size_bytes || 0)) || (a.origIdx - b.origIdx);
             }
+            if (sortBy === 'pub_date') {
+                const ta = parsePTPubDateTimestamp(a.c.pub_date);
+                const tb = parsePTPubDateTimestamp(b.c.pub_date);
+                return (tb - ta) || (a.origIdx - b.origIdx);
+            }
+            if (sortBy === 'site') {
+                return a.meta.site.localeCompare(b.meta.site, 'zh-CN')
+                    || (Number(b.c.rule_score || 0) - Number(a.c.rule_score || 0))
+                    || (a.origIdx - b.origIdx);
+            }
+            if (sortBy === 'score') {
+                return (Number(b.c.rule_score || 0) - Number(a.c.rule_score || 0))
+                    || (Number(b.c.seeders || 0) - Number(a.c.seeders || 0))
+                    || (a.origIdx - b.origIdx);
+            }
             return (Number(b.c.rule_score || 0) - Number(a.c.rule_score || 0)) || (a.origIdx - b.origIdx);
         });
+
+        renderPTMPControlsUI(annotated, entries, optionsByDim, sortBy);
 
         const resCount = byId('sc-pt-res-count');
         if (resCount) {
@@ -3100,6 +4011,8 @@
 
     global.SubscriptionCenter = {
         state,
+        PT_MP_DIMENSIONS,
+        PT_MP_SORT_OPTIONS,
         escapeHTML,
         normalizePosterPath,
         setViewMode,
@@ -3140,6 +4053,26 @@
         syncPTSiteSelectionUI,
         applyPTSitePreset,
         selectOnlyPTSite,
+        extractPTSite,
+        extractPTSeason,
+        extractPTPromotion,
+        extractPTVideoCodec,
+        extractPTQuality,
+        extractPTResolution,
+        extractPTReleaseGroup,
+        extractPTCandidateMeta,
+        parsePTPubDateTimestamp,
+        aggregatePTFilterOptions,
+        togglePTMPFilterValue,
+        clearPTMPDimension,
+        setPTMPMatchedOnly,
+        setPTMPFreeOnly,
+        setPTMPKeyword,
+        setPTMPSort,
+        removePTMPActiveTag,
+        resetPTMPFilters,
+        togglePTMPPopover,
+        closePTMPPopover,
         runPTRSS,
         runPTSearch,
         renderPTSearchResults,
