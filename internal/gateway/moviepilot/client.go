@@ -135,6 +135,70 @@ func (c *HTTPClient) Configured() bool {
 	return c != nil && c.baseURL != "" && c.token != ""
 }
 
+// HasToken reports whether this client holds a non-empty API token without exposing the secret.
+func (c *HTTPClient) HasToken() bool {
+	return c != nil && strings.TrimSpace(c.token) != ""
+}
+
+// CloneWithOverrides creates a derived HTTPClient inheriting baseURL and/or token from c
+// whenever the corresponding override argument is empty.
+func (c *HTTPClient) CloneWithOverrides(baseURL, token string, httpClient *http.Client) (*HTTPClient, error) {
+	return c.cloneInternal(baseURL, token, httpClient, false)
+}
+
+// CloneNoRedirect creates a derived HTTPClient that disables HTTP 3xx redirect following
+// (preventing X-API-KEY / Authorization leakage across redirects) while inheriting
+// baseURL, token, and transport settings when overrides are empty.
+func (c *HTTPClient) CloneNoRedirect(baseURL, token string, httpClient *http.Client) (*HTTPClient, error) {
+	return c.cloneInternal(baseURL, token, httpClient, true)
+}
+
+func (c *HTTPClient) cloneInternal(baseURL, token string, httpClient *http.Client, noRedirect bool) (*HTTPClient, error) {
+	effBase := strings.TrimSpace(baseURL)
+	effToken := strings.TrimSpace(token)
+	var proxyURL string
+	var logger *logx.Logger
+	var healthPath string
+	var nowFn func() time.Time
+	if c != nil {
+		if effBase == "" {
+			effBase = c.baseURL
+		}
+		if effToken == "" {
+			effToken = c.token
+		}
+		proxyURL = c.proxyURL
+		logger = c.logger
+		healthPath = c.healthPath
+		nowFn = c.nowFn
+		if httpClient == nil && c.httpClient != nil {
+			cloned := *c.httpClient
+			httpClient = &cloned
+		}
+	}
+	if noRedirect {
+		if httpClient == nil {
+			httpClient = &http.Client{Timeout: DefaultTimeout}
+		} else {
+			cloned := *httpClient
+			httpClient = &cloned
+		}
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	}
+	return NewClientWithOptions(Options{
+		BaseURL:    effBase,
+		Token:      effToken,
+		ProxyURL:   proxyURL,
+		Timeout:    DefaultTimeout,
+		HTTPClient: httpClient,
+		Logger:     logger,
+		HealthPath: healthPath,
+		NowFunc:    nowFn,
+	})
+}
+
 // Health checks MoviePilot connectivity and health endpoint status.
 func (c *HTTPClient) Health(ctx context.Context) (*HealthResult, error) {
 	if !c.Configured() {
@@ -395,6 +459,23 @@ func (c *HTTPClient) ListTransferHistory(ctx context.Context, page, count int) (
 		return []TransferHistoryItem{}, nil
 	}
 	return pageData.List, nil
+}
+
+// DoReadOnlyGet executes a strictly read-only GET request against a MoviePilot API path
+// (e.g. /api/v1/site/ or /api/v1/site/userdata/latest) with automatic token redaction.
+func (c *HTTPClient) DoReadOnlyGet(ctx context.Context, apiPath string) ([]byte, error) {
+	if !c.Configured() {
+		return nil, ErrNotConfigured
+	}
+	p := strings.TrimSpace(apiPath)
+	if p == "" || !strings.HasPrefix(p, "/") {
+		return nil, fmt.Errorf("%w: api path must start with /", ErrInvalidArgument)
+	}
+	data, _, err := c.doRaw(ctx, http.MethodGet, p, nil)
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 func (c *HTTPClient) doRaw(ctx context.Context, method, path string, body any) ([]byte, int, error) {
