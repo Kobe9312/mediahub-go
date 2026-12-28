@@ -1643,3 +1643,304 @@ test('Scroll compositor perf regression: app-runtime.js MutationObserver ignores
   assert.equal(mockDocument.documentElement.classList.contains('app-modal-open'), true, 'syncDialogs() must add app-modal-open on html');
   assert.equal(docQueryAllCalls.includes('button, a[role="button"]'), false, 'Modal attribute mutation alone must not rescan entire document action semantics');
 });
+
+test('MoviePilot PT filter toolbar: 7 metadata extractors handle structured fields, title/subtitle parsing, and meaningless group filtering', () => {
+  const jsSource = fs.readFileSync(path.join(__dirname, '../static/js/subscriptions.js'), 'utf8');
+  const ctx = {
+    URLSearchParams,
+    console,
+    setTimeout,
+    clearTimeout,
+    showToast() {},
+    document: {
+      readyState: 'complete',
+      getElementById: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    async fetch() { return { ok: true, json: async () => ({ status: 'success', data: {} }) }; },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(jsSource, ctx);
+  const sc = ctx.SubscriptionCenter;
+
+  // 1. site
+  assert.equal(sc.extractPTSite({ site_name: 'SiteAlpha', site_domain: 'alpha.example' }), 'SiteAlpha');
+  assert.equal(sc.extractPTSite({ site_name: '', site_domain: 'beta.example' }), 'beta.example');
+  assert.equal(sc.extractPTSite({}), '未知站点');
+
+  // 2. season (multi-season range, structured season, complete series, movie without season)
+  assert.equal(sc.extractPTSeason({ season: 2, title: 'Synthetic.Series.S02E05.1080p.WEB-DL.mkv' }), 'S02');
+  assert.equal(sc.extractPTSeason({ season: 1, title: 'Synthetic.Series.S01-S03.2160p.BluRay.x265-GroupA' }), 'S01-S03');
+  assert.equal(sc.extractPTSeason({ season: 0, title: 'Synthetic.Series.Complete.Series.1080p.WEB-DL' }), '全季');
+  assert.equal(sc.extractPTSeason({ season: 0, title: 'Synthetic.Drama.2025.1080p', subtitle: '全季合集 中字' }), '全季');
+  assert.equal(sc.extractPTSeason({ season: 0, title: 'Synthetic.Movie.2025.2160p.REMUX.mkv' }), '无季标');
+
+  // 3. promotion (structured flags, discount codes, title/tags fallback, avoid false positive on DRM-Free)
+  assert.equal(sc.extractPTPromotion({ is_2x_free: true, is_free: true, discount: '2xFree' }), '2xFree');
+  assert.equal(sc.extractPTPromotion({ is_free: true, discount: 'Free' }), 'Free');
+  assert.equal(sc.extractPTPromotion({ discount: 'PERCENT_50' }), '50%');
+  assert.equal(sc.extractPTPromotion({ discount: '_2X_PERCENT_50' }), '2x50%');
+  assert.equal(sc.extractPTPromotion({ discount: 'PERCENT_30' }), '30%');
+  assert.equal(sc.extractPTPromotion({ discount: '_2X' }), '2x');
+  assert.equal(sc.extractPTPromotion({ title: 'Synthetic.Film.2025.2160p [50%]' }), '50%');
+  assert.equal(sc.extractPTPromotion({ title: 'Synthetic.Audio.DRM-Free.1080p.mkv' }), '普通');
+
+  // 4. videoCodec
+  assert.equal(sc.extractPTVideoCodec({ title: 'Synthetic.Film.2025.2160p.WEB-DL.H.265-GroupA.mkv' }), 'H.265 / HEVC');
+  assert.equal(sc.extractPTVideoCodec({ title: 'Synthetic.Film.2025.1080p.BluRay.x264-GroupB' }), 'H.264 / AVC');
+  assert.equal(sc.extractPTVideoCodec({ title: 'Synthetic.Film.2025.1080p.AV1-GroupC' }), 'AV1');
+  assert.equal(sc.extractPTVideoCodec({ title: 'Synthetic.Film.2025.720p.VP9.mkv' }), 'VP9');
+  assert.equal(sc.extractPTVideoCodec({ title: 'Synthetic.Film.2008.1080p.BluRay.VC-1.REMUX' }), 'VC-1');
+  assert.equal(sc.extractPTVideoCodec({ title: 'Synthetic.Film.2005.1080i.HDTV.MPEG2.ts' }), 'MPEG2');
+
+  // 5. quality
+  assert.equal(sc.extractPTQuality({ title: 'Synthetic.Film.2025.2160p.UHD.BluRay.REMUX.HEVC-GroupA' }), 'Remux');
+  assert.equal(sc.extractPTQuality({ title: 'Synthetic.Film.2025.2160p.UHD.BluRay.DIY.BDMV.iso' }), '原盘/ISO');
+  assert.equal(sc.extractPTQuality({ title: 'Synthetic.Film.2025.1080p.BluRay.x264-GroupB' }), 'BluRay');
+  assert.equal(sc.extractPTQuality({ title: 'Synthetic.Film.2025.2160p.WEB-DL.H265-GroupA' }), 'WEB-DL');
+  assert.equal(sc.extractPTQuality({ title: 'Synthetic.Film.2025.1080p.WEBRip.x265-GroupC' }), 'WEBRip');
+  assert.equal(sc.extractPTQuality({ title: 'Synthetic.Film.2025.720p.HDTV.x264-GroupD' }), 'HDTV');
+  assert.equal(sc.extractPTQuality({ title: 'Synthetic.Film.2025.1080p.BDRip.HEVC-GroupE' }), 'BDRip');
+  assert.equal(sc.extractPTQuality({ title: 'Synthetic.Film.2025.480p.DVDRip.XviD-GroupF' }), 'DVDRip');
+
+  // 6. resolution
+  assert.equal(sc.extractPTResolution({ title: 'Synthetic.Film.2025.2160p.WEB-DL' }), '2160p / 4K');
+  assert.equal(sc.extractPTResolution({ title: 'Synthetic.Film.2025.4K.HDR.mkv' }), '2160p / 4K');
+  assert.equal(sc.extractPTResolution({ title: 'Synthetic.Film.2025.1080p.BluRay' }), '1080p');
+  assert.equal(sc.extractPTResolution({ title: 'Synthetic.Film.2025.1080i.HDTV' }), '1080i');
+  assert.equal(sc.extractPTResolution({ title: 'Synthetic.Film.2025.720p.HDTV' }), '720p');
+  assert.equal(sc.extractPTResolution({ title: 'Synthetic.Film.2025.480p.DVDRip' }), '480p / SD');
+
+  // 7. releaseGroup (structured, -Group, @Group, [Group], and rejects meaningless tokens)
+  assert.equal(sc.extractPTReleaseGroup({ release_group: 'StructTeam', title: 'Synthetic.2025.1080p' }), 'StructTeam');
+  assert.equal(sc.extractPTReleaseGroup({ title: 'Synthetic.Film.2025.2160p.WEB-DL.H265-GroupAlpha.mkv' }), 'GroupAlpha');
+  assert.equal(sc.extractPTReleaseGroup({ title: 'Synthetic.Film.2025.1080p.BluRay.x264-TeamBeta@SiteTwo' }), 'TeamBeta@SiteTwo');
+  assert.equal(sc.extractPTReleaseGroup({ title: 'Synthetic.Film.2025.720p.HDTV.x264@SiteOne' }), 'SiteOne');
+  assert.equal(sc.extractPTReleaseGroup({ title: '[StudioGamma] Synthetic Show 01 [1080p][AV1]' }), 'StudioGamma');
+  assert.equal(sc.extractPTReleaseGroup({ title: 'Synthetic.Film.2025.2160p.WEB-DL.mkv' }), '未知');
+  assert.equal(sc.extractPTReleaseGroup({ title: 'Synthetic.Film.2025.1080p.BluRay.DTS-HD.mkv' }), '未知');
+  assert.equal(sc.extractPTReleaseGroup({ title: 'Synthetic.Film.2025.1080p.VC-1.mkv' }), '未知');
+});
+
+test('MoviePilot PT filter toolbar: same-dim OR / cross-dim AND filtering, sorting, unified panel sync, count pill, Escape/outside close', () => {
+  const jsSource = fs.readFileSync(path.join(__dirname, '../static/js/subscriptions.js'), 'utf8');
+  const listeners = {};
+  const dimButtons = ['site', 'season', 'promotion', 'videoCodec', 'quality', 'resolution', 'releaseGroup', 'all'].map(dim => {
+    const el = makeElement('btn-dim-' + dim);
+    el.getAttribute = attr => (attr === 'data-sc-mp-dim' ? dim : '');
+    return el;
+  });
+  const dimBadges = ['site', 'season', 'promotion', 'videoCodec', 'quality', 'resolution', 'releaseGroup', 'all'].map(dim => {
+    const el = makeElement('badge-dim-' + dim, { classes: ['hidden'] });
+    el.getAttribute = attr => (attr === 'data-sc-mp-badge' ? dim : '');
+    return el;
+  });
+
+  const ids = [
+    'sc-pt-result-controls', 'sc-pt-mp-count-pill', 'sc-pt-mp-count-text',
+    'sc-pt-mp-sort-btn', 'sc-pt-mp-sort-label', 'sc-pt-mp-sort-menu',
+    'sc-pt-mp-dim-popover', 'sc-pt-mp-all-panel', 'sc-pt-mp-all-dims',
+    'sc-pt-mp-active-bar', 'sc-pt-mp-active-tags', 'sc-pt-mp-clear-all',
+    'sc-pt-mp-reset-all', 'sc-pt-mp-close-all', 'sc-pt-search-status',
+    'sc-pt-res-matched-only', 'sc-pt-res-free-only', 'sc-pt-res-filter',
+    'sc-pt-res-sort', 'sc-pt-res-count', 'sc-pt-search-tbody',
+  ];
+  const elements = {};
+  ids.forEach(id => { elements[id] = makeElement(id); });
+  ['sc-pt-mp-sort-menu', 'sc-pt-mp-dim-popover', 'sc-pt-mp-all-panel', 'sc-pt-mp-active-bar'].forEach(id => {
+    elements[id].classList.add('hidden');
+  });
+
+  const ctx = {
+    URLSearchParams,
+    console,
+    setTimeout,
+    clearTimeout,
+    showToast() {},
+    document: {
+      readyState: 'complete',
+      getElementById: id => elements[id] || null,
+      querySelectorAll(sel) {
+        if (sel === '[data-sc-mp-dim]') return dimButtons;
+        if (sel === '[data-sc-mp-badge]') return dimBadges;
+        return [];
+      },
+      addEventListener(type, fn) {
+        listeners[type] = listeners[type] || [];
+        listeners[type].push(fn);
+      },
+    },
+    async fetch() { return { ok: true, json: async () => ({ status: 'success', data: {} }) }; },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(jsSource, ctx);
+
+  const sc = ctx.SubscriptionCenter;
+  sc.init();
+
+  sc.state.ptSearchCandidates = [
+    {
+      site_id: 1, site_name: 'SiteAlpha', torrent_id: 'c0',
+      title: 'Synth.Show.S01E01.2160p.WEB-DL.H265-GroupA.mkv',
+      size_bytes: 12_000_000_000, seeders: 45, leechers: 2,
+      discount: 'Free', is_free: true, is_2x_free: false,
+      pub_date: '2026-12-20T08:00:00Z', season: 1, rule_matched: true, rule_score: 85, matched_tags: ['2160p'],
+    },
+    {
+      site_id: 1, site_name: 'SiteAlpha', torrent_id: 'c1',
+      title: 'Synth.Show.S02E01.1080p.BluRay.x264-GroupB.mkv',
+      size_bytes: 32_000_000_000, seeders: 180, leechers: 4,
+      discount: '2xFree', is_free: true, is_2x_free: true,
+      pub_date: '2026-12-28T10:00:00Z', season: 2, rule_matched: true, rule_score: 75, matched_tags: ['1080p'],
+    },
+    {
+      site_id: 2, site_name: 'SiteBeta', torrent_id: 'c2',
+      title: 'Synth.Show.S01E02.2160p.UHD.BluRay.REMUX.HEVC-GroupA.mkv',
+      size_bytes: 64_000_000_000, seeders: 95, leechers: 1,
+      discount: '50%', is_free: false, is_2x_free: false,
+      pub_date: '2026-12-25T12:00:00Z', season: 1, rule_matched: true, rule_score: 96, matched_tags: ['2160p', 'REMUX'],
+    },
+    {
+      site_id: 3, site_name: 'SiteGamma', torrent_id: 'c3',
+      title: 'Synth.Show.S01-S03.720p.HDTV.AV1-GroupC.mkv',
+      size_bytes: 8_000_000_000, seeders: 12, leechers: 0,
+      discount: '', is_free: false, is_2x_free: false,
+      pub_date: '2026-12-10T06:00:00Z', season: 1, rule_matched: false, rule_score: 20, reject_reason: '分辨率低',
+    },
+  ];
+  sc.state.ptSearchSiteStatuses = [
+    { site_id: 1, site_name: 'SiteAlpha', count: 2 },
+    { site_id: 2, site_name: 'SiteBeta', count: 1 },
+    { site_id: 3, site_name: 'SiteGamma', count: 1 },
+  ];
+
+  // Initial unfiltered render: purple pill shows "4 个资源"
+  sc.renderPTSearchResults(null);
+  assert.equal(elements['sc-pt-mp-count-text'].textContent, '4 个资源');
+  assert.equal(elements['sc-pt-mp-sort-label'].textContent, '默认');
+  assert.equal(elements['sc-pt-mp-active-bar'].classList.contains('hidden'), true);
+
+  // Same-dimension OR: promotion = Free OR 2xFree -> matches c0, c1 (2 / 4)
+  sc.togglePTMPFilterValue('promotion', 'Free');
+  sc.togglePTMPFilterValue('promotion', '2xFree');
+  assert.equal(elements['sc-pt-mp-count-text'].textContent, '2 / 4 个资源');
+  assert.equal(elements['sc-pt-mp-active-bar'].classList.contains('hidden'), false);
+  assert.match(elements['sc-pt-mp-active-tags'].innerHTML, /Free/);
+  assert.match(elements['sc-pt-mp-active-tags'].innerHTML, /2xFree/);
+  const promoBadge = dimBadges.find(b => b.getAttribute('data-sc-mp-badge') === 'promotion');
+  assert.equal(promoBadge.textContent, '2');
+  assert.equal(promoBadge.classList.contains('hidden'), false);
+  // Two-way sync: unified panel reflects selected Free & 2xFree chips
+  assert.match(elements['sc-pt-mp-all-dims'].innerHTML, /sc-mp-all-chip is-selected" data-sc-mp-chip-dim="promotion" data-sc-mp-chip-val="Free"/);
+  assert.match(elements['sc-pt-mp-all-dims'].innerHTML, /sc-mp-all-chip is-selected" data-sc-mp-chip-dim="promotion" data-sc-mp-chip-val="2xFree"/);
+
+  // Cross-dimension AND: add resolution = 2160p / 4K -> narrows to c0 only (1 / 4)
+  sc.togglePTMPFilterValue('resolution', '2160p / 4K');
+  assert.equal(elements['sc-pt-mp-count-text'].textContent, '1 / 4 个资源');
+  let idxs = [...elements['sc-pt-search-tbody'].innerHTML.matchAll(/data-sc-pt-push-idx="(\d+)"/g)].map(m => Number(m[1]));
+  assert.deepEqual(idxs, [0]);
+
+  // Reset all clears every dimension, keyword, matchedOnly, and restores "4 个资源"
+  sc.setPTMPMatchedOnly(true);
+  sc.setPTMPKeyword('Synth');
+  sc.resetPTMPFilters();
+  assert.equal(elements['sc-pt-mp-count-text'].textContent, '4 个资源');
+  assert.equal(elements['sc-pt-res-matched-only'].checked, false);
+  assert.equal(elements['sc-pt-res-filter'].value, '');
+  assert.equal(elements['sc-pt-mp-active-bar'].classList.contains('hidden'), true);
+  assert.equal(promoBadge.classList.contains('hidden'), true);
+
+  // Sorting modes: seeders, size_desc, pub_date, score, site
+  sc.setPTMPSort('seeders');
+  assert.equal(elements['sc-pt-mp-sort-label'].textContent, '做种数');
+  idxs = [...elements['sc-pt-search-tbody'].innerHTML.matchAll(/data-sc-pt-push-idx="(\d+)"/g)].map(m => Number(m[1]));
+  assert.deepEqual(idxs, [1, 2, 0, 3]);
+
+  sc.setPTMPSort('size_desc');
+  assert.equal(elements['sc-pt-mp-sort-label'].textContent, '文件大小');
+  idxs = [...elements['sc-pt-search-tbody'].innerHTML.matchAll(/data-sc-pt-push-idx="(\d+)"/g)].map(m => Number(m[1]));
+  assert.deepEqual(idxs, [2, 1, 0, 3]);
+
+  sc.setPTMPSort('pub_date');
+  assert.equal(elements['sc-pt-mp-sort-label'].textContent, '发布时间');
+  idxs = [...elements['sc-pt-search-tbody'].innerHTML.matchAll(/data-sc-pt-push-idx="(\d+)"/g)].map(m => Number(m[1]));
+  assert.deepEqual(idxs, [1, 2, 0, 3]);
+
+  sc.setPTMPSort('score');
+  assert.equal(elements['sc-pt-mp-sort-label'].textContent, '评分');
+  idxs = [...elements['sc-pt-search-tbody'].innerHTML.matchAll(/data-sc-pt-push-idx="(\d+)"/g)].map(m => Number(m[1]));
+  assert.deepEqual(idxs, [2, 0, 1, 3]);
+
+  sc.setPTMPSort('site');
+  assert.equal(elements['sc-pt-mp-sort-label'].textContent, '站点');
+  idxs = [...elements['sc-pt-search-tbody'].innerHTML.matchAll(/data-sc-pt-push-idx="(\d+)"/g)].map(m => Number(m[1]));
+  assert.deepEqual(idxs, [0, 1, 2, 3]);
+
+  // Opening a single-dimension popover renders options & closes on Escape
+  sc.togglePTMPPopover('quality');
+  assert.equal(elements['sc-pt-mp-dim-popover'].classList.contains('hidden'), false);
+  assert.match(elements['sc-pt-mp-dim-popover'].innerHTML, /Remux/);
+  assert.match(elements['sc-pt-mp-dim-popover'].innerHTML, /WEB-DL/);
+  let escPrevented = false;
+  (listeners.keydown || []).forEach(fn => fn({ key: 'Escape', defaultPrevented: false, preventDefault() { escPrevented = true; } }));
+  assert.equal(escPrevented, true);
+  assert.equal(elements['sc-pt-mp-dim-popover'].classList.contains('hidden'), true);
+
+  // Opening unified 综合筛选 panel and clicking outside closes it
+  sc.togglePTMPPopover('all');
+  assert.equal(elements['sc-pt-mp-all-panel'].classList.contains('hidden'), false);
+  (listeners.click || []).forEach(fn => fn({ target: { closest: () => null } }));
+  assert.equal(elements['sc-pt-mp-all-panel'].classList.contains('hidden'), true);
+});
+
+test('Poster wall grid fill & zero backdrop-filter regression: @container sc-wall columns divide 24 evenly, pageSize stays 24, #sc-root padding converged, zero active backdrop-filter', () => {
+  const tpl = fs.readFileSync(path.join(__dirname, '../templates/subscriptions.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../static/css/subscriptions.css'), 'utf8');
+  const twCss = fs.readFileSync(path.join(__dirname, '../static/css/tailwind.min.css'), 'utf8');
+  const jsSource = fs.readFileSync(path.join(__dirname, '../static/js/subscriptions.js'), 'utf8');
+
+  // 1. Extract every .sc-poster-wall grid-template-columns repeat(N, minmax(0, 1fr)) rule
+  const wallSectionStart = css.indexOf('.sc-poster-wall {');
+  const wallSectionEnd = css.indexOf('.sc-poster-empty {');
+  assert.ok(wallSectionStart !== -1 && wallSectionEnd > wallSectionStart, 'expected .sc-poster-wall breakpoint block');
+  const wallBlock = css.slice(wallSectionStart, wallSectionEnd);
+  const colMatches = [...wallBlock.matchAll(/grid-template-columns\s*:\s*repeat\((\d+),\s*minmax\(0,\s*1fr\)\)/g)];
+  const cols = colMatches.map(m => Number(m[1]));
+  assert.deepEqual(cols, [2, 3, 4, 6, 8], 'poster wall breakpoints must use exact divisors of 24: [2, 3, 4, 6, 8]');
+  for (const n of cols) {
+    assert.equal(24 % n, 0, `column count ${n} must divide pageSize 24 evenly`);
+  }
+  assert.doesNotMatch(wallBlock, /min-width:\s*760px/, '5-column breakpoint (760px) must be removed');
+  assert.doesNotMatch(wallBlock, /min-width:\s*1160px/, '7-column breakpoint (1160px) must be removed');
+
+  // 2. state.pageSize stays fixed at 24
+  const ctx = {
+    URLSearchParams,
+    console,
+    setTimeout,
+    clearTimeout,
+    showToast() {},
+    document: { readyState: 'complete', getElementById: () => null, querySelectorAll: () => [], addEventListener() {} },
+    async fetch() { return { ok: true, json: async () => ({ status: 'success', data: {} }) }; },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(jsSource, ctx);
+  assert.equal(ctx.SubscriptionCenter.state.pageSize, 24);
+
+  // 3. #sc-root bottom padding converged to pb-28 md:pb-8 (and both exist in tailwind.min.css)
+  const rootMatch = tpl.match(/<div\s+id="sc-root"\s+class="([^"]+)"/);
+  assert.ok(rootMatch, '#sc-root element must exist');
+  assert.match(rootMatch[1], /\bpb-28\b/);
+  assert.match(rootMatch[1], /\bmd:pb-8\b/);
+  assert.doesNotMatch(rootMatch[1], /\bpb-32\b/);
+  assert.match(twCss, /\.pb-28\b/);
+  assert.match(twCss, /\.md\\:pb-8\b/);
+
+  // 4. Static CSS scan: ZERO active backdrop-filter (every occurrence must be explicit `none`)
+  const bfMatches = [...css.matchAll(/backdrop-filter\s*:\s*([^;]+);/gi)];
+  for (const m of bfMatches) {
+    assert.equal(m[1].trim().toLowerCase(), 'none', `subscriptions.css must not use active backdrop-filter: ${m[0]}`);
+  }
+  assert.doesNotMatch(css, /backdrop-filter\s*:\s*blur\(/i, 'subscriptions.css must have zero backdrop-filter blur');
+});
